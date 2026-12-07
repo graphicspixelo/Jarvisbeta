@@ -1,0 +1,150 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Chakra Petch", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #030103;
+    color: #f6f1f2;
+    font-family: var(--font-sans);
+    letter-spacing: 0.008em;
+  }
+
+  button,
+  a,
+  select,
+  input {
+    &:focus-visible {
+      outline: 2px solid #ff2a38;
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* Glowing outlined neon JARVIS title from cockpit HUD */
+.hud-title-outline {
+  color: rgba(255, 28, 44, 0.16);
+  -webkit-text-stroke: 1.5px #ff2938;
+  text-shadow:
+    0 0 12px rgba(255, 30, 46, 0.65),
+    0 0 28px rgba(255, 20, 38, 0.36);
+}
+
+/* Subtle crimson circuit/matrix backdrop for central stage */
+.hud-circuit-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 30, 46, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 30, 46, 0.04) 1px, transparent 1px),
+    radial-gradient(circle at 50% 44%, rgba(255, 24, 40, 0.14) 0%, rgba(120, 8, 18, 0.05) 38%, transparent 68%);
+  background-size: 32px 32px, 32px 32px, 100% 100%;
+  mask-image: radial-gradient(ellipse 72% 76% at 50% 48%, #000 35%, transparent 100%);
+}
+
+/* Chamfered polygon dock wings */
+.hud-wing-left {
+  clip-path: polygon(16px 0, 100% 0, calc(100% - 10px) 50%, 100% 100%, 16px 100%, 0 calc(100% - 14px), 0 14px);
+}
+.hud-wing-right {
+  clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 16px) 100%, 0 100%, 10px 50%);
+}
+.hud-chamfer-sm {
+  clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
+}
+
+/* Orbiting neon ring around Tap to Talk mic button */
+@keyframes hudOrbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+.hud-orbit-slow {
+  animation: hudOrbitSpin 9s linear infinite;
+}
+.hud-orbit-fast {
+  animation: hudOrbitSpin 2.2s linear infinite;
+}
+
+@keyframes holoPulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+.holo-pulse {
+  animation: holoPulse 3.6s ease-in-out infinite;
+}
+
+/* Precision hairline scrollbar for dark HUD panes */
+.jarvis-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 36, 52, 0.38) transparent;
+}
+.jarvis-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.jarvis-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.jarvis-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 36, 52, 0.34);
+  border-radius: 9999px;
+}
+.jarvis-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 52, 66, 0.6);
+}
+
+/* Custom crimson range slider */
+.jarvis-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 2px;
+  background: rgba(255, 60, 74, 0.28);
+  border-radius: 2px;
+}
+.jarvis-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: #ff2938;
+  border: 2px solid #fff1ee;
+  box-shadow: 0 0 8px rgba(255, 34, 48, 0.7);
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.jarvis-range::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+}
+.jarvis-range::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: #ff2938;
+  border: 2px solid #fff1ee;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
