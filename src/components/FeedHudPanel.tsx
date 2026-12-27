@@ -24,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  FISH_MODELS,
   REACTOR_STYLES,
   REACTOR_THEMES,
   REASONING_LENSES,
@@ -32,6 +33,7 @@ import {
   type CalcHistoryItem,
   type ConclusionAnalysis,
   type ConclusionCategory,
+  type FishVoiceModel,
   type FormOfAddress,
   type JarvisNote,
   type JarvisSettings,
@@ -73,6 +75,7 @@ interface FeedHudPanelProps {
   onRunAnalysis: (question: string) => void;
   onClearAnalysis: () => void;
   onSpeakText: (text: string) => void;
+  fishConfigured: boolean;
   className?: string;
 }
 
@@ -151,6 +154,7 @@ export function FeedHudPanel({
   onRunAnalysis,
   onClearAnalysis,
   onSpeakText,
+  fishConfigured,
   className = '',
 }: FeedHudPanelProps) {
   const [cityInput, setCityInput] = useState('');
@@ -161,6 +165,11 @@ export function FeedHudPanel({
   const [noteText, setNoteText] = useState('');
   const [newWakeWord, setNewWakeWord] = useState('');
   const [matrixInput, setMatrixInput] = useState('');
+  const [fishQuery, setFishQuery] = useState('Jarvis');
+  const [fishSelfOnly, setFishSelfOnly] = useState(false);
+  const [fishResults, setFishResults] = useState<FishVoiceModel[]>([]);
+  const [fishSearching, setFishSearching] = useState(false);
+  const [fishSearchErr, setFishSearchErr] = useState<string | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
 
   useEffect(() => {
@@ -222,6 +231,33 @@ export function FeedHudPanel({
     if (!q || isAnalyzing) return;
     onRunAnalysis(q);
     setMatrixInput('');
+  };
+
+  const handleSearchFishVoices = async (overrideSelf?: boolean) => {
+    if (!fishConfigured) return;
+    const useSelf = typeof overrideSelf === 'boolean' ? overrideSelf : fishSelfOnly;
+    setFishSearching(true);
+    setFishSearchErr(null);
+    try {
+      const params = new URLSearchParams();
+      if (fishQuery.trim()) params.set('q', fishQuery.trim());
+      if (useSelf) params.set('self', 'true');
+      const res = await fetch(`/api/jarvis/fish-voices?${params.toString()}`);
+      const data = (await res.json()) as { items?: FishVoiceModel[]; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || `Search failed (${res.status}).`);
+      }
+      setFishResults(Array.isArray(data.items) ? data.items : []);
+      if (!data.items || data.items.length === 0) {
+        setFishSearchErr(
+          useSelf ? 'No custom voices found in your workspace.' : 'No matching Fish Audio voices.'
+        );
+      }
+    } catch (err) {
+      setFishSearchErr(err instanceof Error ? err.message : 'Unable to search Fish Audio.');
+    } finally {
+      setFishSearching(false);
+    }
   };
 
   const panelTitle =
@@ -1056,18 +1092,19 @@ export function FeedHudPanel({
         {activeTab === 'voice' && (
           <div className="space-y-3 py-1">
             {/* Engine Switch */}
-            <div className="grid grid-cols-2 gap-1 p-0.5 bg-black/60 border border-red-500/25 rounded">
+            <div className="grid grid-cols-3 gap-1 p-0.5 bg-black/60 border border-red-500/25 rounded">
               {(
                 [
-                  { id: 'studio', label: 'OG Studio WAV' },
-                  { id: 'browser', label: 'Local OS Voice' },
+                  { id: 'studio', label: 'OG Studio' },
+                  { id: 'fish', label: 'Fish Audio' },
+                  { id: 'browser', label: 'Local OS' },
                 ] as Array<{ id: VoiceEngine; label: string }>
               ).map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => onUpdateSetting('voiceEngine', opt.id)}
-                  className={`py-1 text-[11px] font-medium rounded cursor-pointer transition-colors ${
+                  className={`py-1 px-1 text-[10.5px] font-medium rounded cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                     settings.voiceEngine === opt.id
                       ? 'bg-red-600 text-white'
                       : 'text-[#a89ca0] hover:text-white'
@@ -1078,80 +1115,253 @@ export function FeedHudPanel({
               ))}
             </div>
 
-            {/* OG Cinema DSP Sound Filter */}
+            {/* OG Cinema DSP Sound Filter (works on both OG Studio & Fish Audio WAV output) */}
+            {(settings.voiceEngine === 'studio' || settings.voiceEngine === 'fish') && (
+              <div className="space-y-1">
+                <span className="block text-[10.5px] font-medium text-[#b5a7ab]">
+                  Helmet Acoustic DSP
+                </span>
+                <div className="grid grid-cols-3 gap-1">
+                  {VOICE_DSP_PRESETS.map((preset) => {
+                    const active = settings.voiceDsp === preset.id && settings.vocalResonance;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSetting('vocalResonance', preset.id !== 'clean');
+                          onUpdateSetting('voiceDsp', preset.id);
+                        }}
+                        className={`py-1 px-1.5 text-[10.5px] font-medium rounded border transition-all cursor-pointer whitespace-nowrap ${
+                          active || (preset.id === 'clean' && !settings.vocalResonance)
+                            ? 'bg-red-600/35 border-red-400 text-white shadow-[0_0_8px_rgba(255,34,48,0.35)]'
+                            : 'bg-black/40 border-red-500/20 text-[#a89ca0] hover:text-white'
+                        }`}
+                        title={preset.note}
+                      >
+                        {preset.id === 'hud'
+                          ? 'Mark HUD'
+                          : preset.id === 'deep'
+                          ? 'Deep Core'
+                          : 'Clean'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Studio Voice Profile */}
             {settings.voiceEngine === 'studio' && (
-              <>
+              <div className="space-y-1">
+                <span className="block text-[10.5px] font-medium text-[#b5a7ab]">
+                  British Voice Persona
+                </span>
+                <div className="divide-y divide-red-500/12 border-y border-red-500/20">
+                  {STUDIO_VOICES.map((v) => {
+                    const active = settings.studioVoice === v.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => onUpdateSetting('studioVoice', v.id)}
+                        className="w-full py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer group"
+                      >
+                        <div className="min-w-0">
+                          <div
+                            className={`text-[11.5px] font-medium truncate ${
+                              active ? 'text-white' : 'text-[#c2b5b9] group-hover:text-white'
+                            }`}
+                          >
+                            {v.label}
+                          </div>
+                          <div className="text-[10px] text-[#7f7175] truncate">{v.character}</div>
+                        </div>
+                        <span
+                          className={`text-[10px] font-mono shrink-0 ${
+                            active ? 'text-[#ff4c58]' : 'text-transparent group-hover:text-white/30'
+                          }`}
+                        >
+                          {active ? 'ON' : 'USE'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Fish Audio Custom Voice Panel (server-side FISH_AUDIO_API_KEY via Secrets) */}
+            {settings.voiceEngine === 'fish' && (
+              <div className="space-y-2.5">
+                {!fishConfigured && (
+                  <div className="p-2 rounded bg-red-950/40 border border-red-500/40 text-[10.5px] text-[#ecdde0] leading-snug">
+                    Add <span className="font-mono text-white">FISH_AUDIO_API_KEY</span> in{' '}
+                    <span className="text-white font-medium">Settings &gt; Secrets</span> (and
+                    optional <span className="font-mono text-white">FISH_AUDIO_VOICE_ID</span>),
+                    then reload. Until configured, J.A.R.V.I.S. automatically falls back to OG
+                    Studio voice.
+                  </div>
+                )}
+
+                {/* Model tier */}
                 <div className="space-y-1">
                   <span className="block text-[10.5px] font-medium text-[#b5a7ab]">
-                    Helmet Acoustic DSP
+                    Fish Audio Model
                   </span>
-                  <div className="grid grid-cols-3 gap-1">
-                    {VOICE_DSP_PRESETS.map((preset) => {
-                      const active = settings.voiceDsp === preset.id && settings.vocalResonance;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => {
-                            onUpdateSetting('vocalResonance', preset.id !== 'clean');
-                            onUpdateSetting('voiceDsp', preset.id);
-                          }}
-                          className={`py-1 px-1.5 text-[10.5px] font-medium rounded border transition-all cursor-pointer whitespace-nowrap ${
-                            active || (preset.id === 'clean' && !settings.vocalResonance)
-                              ? 'bg-red-600/35 border-red-400 text-white shadow-[0_0_8px_rgba(255,34,48,0.35)]'
-                              : 'bg-black/40 border-red-500/20 text-[#a89ca0] hover:text-white'
-                          }`}
-                          title={preset.note}
-                        >
-                          {preset.id === 'hud'
-                            ? 'Mark HUD'
-                            : preset.id === 'deep'
-                            ? 'Deep Core'
-                            : 'Clean'}
-                        </button>
-                      );
-                    })}
+                  <div className="grid grid-cols-4 gap-1">
+                    {FISH_MODELS.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        title={m.note}
+                        onClick={() => onUpdateSetting('fishModel', m.id)}
+                        className={`py-1 px-1 text-[9.5px] font-medium rounded border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                          settings.fishModel === m.id
+                            ? 'bg-red-600/35 border-red-400 text-white'
+                            : 'bg-black/40 border-red-500/20 text-[#a89ca0] hover:text-white'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                {/* Studio Voice Profile */}
+                {/* Public / Workspace Voice Reference ID */}
                 <div className="space-y-1">
-                  <span className="block text-[10.5px] font-medium text-[#b5a7ab]">
-                    British Voice Persona
-                  </span>
-                  <div className="divide-y divide-red-500/12 border-y border-red-500/20">
-                    {STUDIO_VOICES.map((v) => {
-                      const active = settings.studioVoice === v.id;
-                      return (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => onUpdateSetting('studioVoice', v.id)}
-                          className="w-full py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer group"
-                        >
-                          <div className="min-w-0">
-                            <div
-                              className={`text-[11.5px] font-medium truncate ${
-                                active ? 'text-white' : 'text-[#c2b5b9] group-hover:text-white'
+                  <div className="flex items-center justify-between text-[10.5px]">
+                    <label htmlFor="fish-voice-ref-id" className="text-[#b5a7ab]">
+                      Voice ID (optional)
+                    </label>
+                    {settings.fishVoiceId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateSetting('fishVoiceId', '');
+                          onUpdateSetting('fishVoiceLabel', '');
+                        }}
+                        className="text-[10px] text-[#9b8d91] hover:text-white cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="fish-voice-ref-id"
+                    type="text"
+                    value={settings.fishVoiceId}
+                    onChange={(e) => {
+                      onUpdateSetting('fishVoiceId', e.target.value.trim());
+                      onUpdateSetting('fishVoiceLabel', '');
+                    }}
+                    placeholder="Paste Fish voice reference ID…"
+                    maxLength={80}
+                    className="w-full bg-black/75 border border-red-500/30 rounded px-2 py-1 text-[11px] font-mono text-white placeholder:text-[#6f6367]"
+                  />
+                  {settings.fishVoiceLabel && (
+                    <p className="text-[10px] text-red-300 truncate">
+                      Active: {settings.fishVoiceLabel}
+                    </p>
+                  )}
+                </div>
+
+                {/* Voice Catalog Search */}
+                <div className="space-y-1.5 pt-1 border-t border-red-500/15">
+                  <div className="flex items-center justify-between text-[10.5px]">
+                    <span className="text-[#b5a7ab]">Browse Fish Voices</span>
+                    <button
+                      type="button"
+                      disabled={!fishConfigured}
+                      onClick={() => {
+                        const next = !fishSelfOnly;
+                        setFishSelfOnly(next);
+                        void handleSearchFishVoices(next);
+                      }}
+                      className={`text-[10px] font-medium cursor-pointer disabled:opacity-40 ${
+                        fishSelfOnly ? 'text-[#ff4c58]' : 'text-[#9b8d91] hover:text-white'
+                      }`}
+                    >
+                      {fishSelfOnly ? 'My Voices: ON' : 'My Voices'}
+                    </button>
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleSearchFishVoices();
+                    }}
+                    className="flex gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={fishQuery}
+                      onChange={(e) => setFishQuery(e.target.value)}
+                      placeholder="Search (e.g. Jarvis, British)…"
+                      disabled={!fishConfigured}
+                      maxLength={80}
+                      className="flex-1 min-w-0 bg-black/70 border border-red-500/30 rounded px-2 py-1 text-[11px] text-white placeholder:text-[#6f6367] disabled:opacity-40"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!fishConfigured || fishSearching}
+                      aria-label="Search Fish Audio voices"
+                      className="px-2 py-1 bg-red-600/80 hover:bg-red-500 disabled:opacity-40 text-white rounded text-xs cursor-pointer shrink-0"
+                    >
+                      {fishSearching ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Search className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </form>
+                  {fishSearchErr && (
+                    <p className="text-[10px] text-red-300 leading-snug">{fishSearchErr}</p>
+                  )}
+                  {fishResults.length > 0 && (
+                    <div className="max-h-36 overflow-y-auto jarvis-scroll divide-y divide-red-500/12 border-y border-red-500/20">
+                      {fishResults.map((v) => {
+                        const active = settings.fishVoiceId === v.id;
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => {
+                              onUpdateSetting('fishVoiceId', v.id);
+                              onUpdateSetting('fishVoiceLabel', v.title);
+                            }}
+                            className="w-full py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer group"
+                          >
+                            <div className="min-w-0">
+                              <div
+                                className={`text-[11px] font-medium truncate ${
+                                  active ? 'text-white' : 'text-[#c9bcc0] group-hover:text-white'
+                                }`}
+                              >
+                                {v.title}
+                              </div>
+                              {(v.description || v.language) && (
+                                <div className="text-[9.5px] text-[#7f7175] truncate">
+                                  {v.language ? `${v.language.toUpperCase()} · ` : ''}
+                                  {v.description || v.id}
+                                </div>
+                              )}
+                            </div>
+                            <span
+                              className={`text-[9.5px] font-mono shrink-0 ${
+                                active
+                                  ? 'text-[#ff4c58]'
+                                  : 'text-transparent group-hover:text-white/40'
                               }`}
                             >
-                              {v.label}
-                            </div>
-                            <div className="text-[10px] text-[#7f7175] truncate">{v.character}</div>
-                          </div>
-                          <span
-                            className={`text-[10px] font-mono shrink-0 ${
-                              active ? 'text-[#ff4c58]' : 'text-transparent group-hover:text-white/30'
-                            }`}
-                          >
-                            {active ? 'ON' : 'USE'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                              {active ? 'ON' : 'USE'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              </>
+              </div>
             )}
 
             {settings.voiceEngine === 'browser' && (

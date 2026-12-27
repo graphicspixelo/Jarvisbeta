@@ -6,8 +6,17 @@ export type AssistantState =
   | 'speaking'
   | 'error';
 
-export type VoiceEngine = 'studio' | 'browser';
+export type VoiceEngine = 'studio' | 'fish' | 'browser';
+export type FishModelId = 's3-pro' | 's3-pro-free' | 's2.1-pro' | 's2-pro';
 export type StudioVoiceName = 'Charon' | 'Fenrir' | 'Puck' | 'Kore' | 'Zephyr';
+
+export interface FishVoiceModel {
+  id: string;
+  title: string;
+  description: string;
+  language: string;
+  tags: string[];
+}
 export type VoiceDspPreset = 'hud' | 'deep' | 'clean';
 export type ListeningMode = 'wake' | 'direct';
 export type FormOfAddress = 'sir' | 'maam' | 'none';
@@ -124,7 +133,7 @@ export interface TranscriptMessage {
   text: string;
   timestamp: string;
   trigger?: 'wake' | 'direct' | 'text' | 'followup' | 'vision' | 'alert';
-  voiceUsed?: 'studio' | 'browser';
+  voiceUsed?: 'studio' | 'fish' | 'browser';
   audioUrl?: string;
   imagePreview?: string;
   actions?: string[];
@@ -209,6 +218,9 @@ export interface WorldClockCity {
 export interface JarvisSettings {
   voiceEngine: VoiceEngine;
   studioVoice: StudioVoiceName;
+  fishVoiceId: string;
+  fishVoiceLabel: string;
+  fishModel: FishModelId;
   voiceDsp: VoiceDspPreset;
   browserVoiceURI: string;
   speechRate: number;
@@ -243,6 +255,9 @@ export const DEFAULT_WORLD_CLOCKS: WorldClockCity[] = [
 export const DEFAULT_SETTINGS: JarvisSettings = {
   voiceEngine: 'studio',
   studioVoice: 'Charon',
+  fishVoiceId: '',
+  fishVoiceLabel: '',
+  fishModel: 's3-pro',
   voiceDsp: 'hud',
   browserVoiceURI: '',
   speechRate: 0.96,
@@ -301,6 +316,17 @@ export const REASONING_LENSES: Array<{
   { id: 'grok', label: 'Grok', note: 'Direct, candid, first-principles edge' },
   { id: 'claude', label: 'Claude', note: 'Nuanced, structured, rigorous critique' },
   { id: 'chatgpt', label: 'ChatGPT', note: 'Versatile, clear, pragmatic guidance' },
+];
+
+export const FISH_MODELS: Array<{
+  id: FishModelId;
+  label: string;
+  note: string;
+}> = [
+  { id: 's3-pro', label: 'S3 Pro', note: 'Latest expressive Fish Audio model' },
+  { id: 's3-pro-free', label: 'S3 Free', note: 'Lightweight S3 free-tier model' },
+  { id: 's2.1-pro', label: 'S2.1 Pro', note: 'Balanced low-latency speech' },
+  { id: 's2-pro', label: 'S2 Pro', note: 'Classic Fish Audio v2 model' },
 ];
 
 export const VOICE_DSP_PRESETS: Array<{

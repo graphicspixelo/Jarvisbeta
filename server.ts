@@ -29,6 +29,17 @@ const TTS_FALLBACK_MODEL = 'gemini-3.8-flash-lite-tts';
 const ALLOWED_VOICES = new Set(['Charon', 'Fenrir', 'Puck', 'Kore', 'Zephyr']);
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_THEMES = new Set(['crimson', 'overdrive', 'gold', 'cobalt', 'stealth']);
+const FISH_AUDIO_TTS_URL = 'https://api.fish.audio/v1/tts';
+const FISH_AUDIO_MODELS_URL = 'https://api.fish.audio/model';
+const ALLOWED_FISH_MODELS = new Set(['s3-pro', 's3-pro-free', 's2.1-pro', 's2-pro']);
+const FISH_VOICE_ID_PATTERN = /^[a-zA-Z0-9_-]{1,80}$/;
+const MAX_TTS_AUDIO_BYTES = 15 * 1024 * 1024;
+
+function sanitizeFishVoiceId(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return FISH_VOICE_ID_PATTERN.test(trimmed) ? trimmed : '';
+}
 
 // Avoid paying a slow 429 round-trip on every message when googleSearch quota is exhausted
 let searchQuotaBlockedUntil = 0;
@@ -1166,24 +1177,213 @@ async function startServer() {
     }
   });
 
-  app.post('/api/jarvis/speak', async (req: Request, res: Response) => {
+  app.get('/api/jarvis/voice-status', (_req: Request, res: Response) => {
+    const fishConfigured = Boolean(process.env.FISH_AUDIO_API_KEY?.trim());
+    const defaultFishVoiceId = sanitizeFishVoiceId(process.env.FISH_AUDIO_VOICE_ID);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      fishConfigured,
+      defaultFishVoiceId,
+    });
+  });
+
+  app.get('/api/jarvis/fish-voices', async (req: Request, res: Response) => {
     try {
-      if (!process.env.GEMINI_API_KEY) {
+      const fishKey = process.env.FISH_AUDIO_API_KEY?.trim();
+      if (!fishKey) {
         res.status(503).json({
-          error: 'Gemini API key is not configured for voice synthesis.',
+          error: 'Fish Audio API key is not configured. Add FISH_AUDIO_API_KEY in Settings > Secrets.',
         });
         return;
       }
 
+      const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
+      const selfOnly = req.query.self === 'true';
+
+      const upstreamUrl = new URL(FISH_AUDIO_MODELS_URL);
+      upstreamUrl.searchParams.set('page_size', '12');
+      upstreamUrl.searchParams.set('page_number', '1');
+      if (rawQuery) {
+        upstreamUrl.searchParams.set('title', rawQuery);
+      }
+      if (selfOnly) {
+        upstreamUrl.searchParams.set('self', 'true');
+      }
+
+      const upstreamRes = await fetch(upstreamUrl.toString(), {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${fishKey}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (!upstreamRes.ok) {
+        if (upstreamRes.status === 401 || upstreamRes.status === 403) {
+          res.status(upstreamRes.status).json({
+            error: 'Fish Audio authentication failed. Check FISH_AUDIO_API_KEY in Settings > Secrets.',
+          });
+          return;
+        }
+        if (upstreamRes.status === 429) {
+          res.status(429).json({ error: 'Fish Audio rate limit reached. Try again shortly.' });
+          return;
+        }
+        res.status(502).json({
+          error: `Fish Audio voice search failed (${upstreamRes.status}).`,
+        });
+        return;
+      }
+
+      const payload = (await upstreamRes.json()) as {
+        items?: Array<Record<string, unknown>>;
+      };
+
+      const rawItems = Array.isArray(payload.items) ? payload.items.slice(0, 12) : [];
+      const items = rawItems
+        .map((item) => {
+          const id = sanitizeFishVoiceId(item._id ?? item.id);
+          if (!id) return null;
+          const title = String(item.title || 'Untitled Voice').trim().slice(0, 80);
+          const description = String(item.description || '').trim().slice(0, 140);
+          const language = String(item.language || '').trim().slice(0, 24);
+          const tags = Array.isArray(item.tags)
+            ? item.tags
+                .map((t) => String(t || '').trim().slice(0, 24))
+                .filter(Boolean)
+                .slice(0, 4)
+            : [];
+          return { id, title, description, language, tags };
+        })
+        .filter((v): v is NonNullable<typeof v> => v !== null);
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ items });
+    } catch (err) {
+      const isTimeout = err instanceof DOMException && err.name === 'TimeoutError';
+      console.error('[jarvis/fish-voices] Upstream request failed');
+      res.status(isTimeout ? 504 : 502).json({
+        error: isTimeout
+          ? 'Fish Audio voice search timed out. Please try again.'
+          : 'Unable to reach Fish Audio right now.',
+      });
+    }
+  });
+
+  app.post('/api/jarvis/speak', async (req: Request, res: Response) => {
+    try {
       const body = req.body as {
         text?: unknown;
         voiceName?: unknown;
+        engine?: unknown;
+        fishVoiceId?: unknown;
+        fishModel?: unknown;
       };
 
       const rawText = typeof body.text === 'string' ? body.text.trim() : '';
       const text = sanitizeForSpeech(rawText).slice(0, 1800);
       if (!text) {
         res.status(400).json({ error: 'Text is required for speech synthesis.' });
+        return;
+      }
+
+      if (body.engine === 'fish') {
+        const fishKey = process.env.FISH_AUDIO_API_KEY?.trim();
+        if (!fishKey) {
+          res.status(503).json({
+            error:
+              'Fish Audio is not configured yet. Add FISH_AUDIO_API_KEY in Settings > Secrets.',
+          });
+          return;
+        }
+
+        const requestedFishModel =
+          typeof body.fishModel === 'string' ? body.fishModel.trim() : 's3-pro';
+        const fishModel = ALLOWED_FISH_MODELS.has(requestedFishModel)
+          ? requestedFishModel
+          : 's3-pro';
+
+        const hasExplicitId =
+          typeof body.fishVoiceId === 'string' && body.fishVoiceId.trim().length > 0;
+        const explicitId = sanitizeFishVoiceId(body.fishVoiceId);
+        if (hasExplicitId && !explicitId) {
+          res.status(400).json({
+            error: 'Invalid Fish Audio voice reference ID format.',
+          });
+          return;
+        }
+        const referenceId = explicitId || sanitizeFishVoiceId(process.env.FISH_AUDIO_VOICE_ID);
+
+        const fishPayload: Record<string, unknown> = {
+          text,
+          format: 'wav',
+          latency: 'balanced',
+        };
+        if (referenceId) {
+          fishPayload.reference_id = referenceId;
+        }
+
+        const upstreamRes = await fetch(FISH_AUDIO_TTS_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${fishKey}`,
+            'Content-Type': 'application/json',
+            model: fishModel,
+          },
+          body: JSON.stringify(fishPayload),
+          signal: AbortSignal.timeout(22000),
+        });
+
+        if (!upstreamRes.ok) {
+          if (upstreamRes.status === 401 || upstreamRes.status === 403) {
+            res.status(upstreamRes.status).json({
+              error:
+                'Fish Audio authentication failed. Verify FISH_AUDIO_API_KEY in Settings > Secrets.',
+            });
+            return;
+          }
+          if (upstreamRes.status === 402 || upstreamRes.status === 429) {
+            res.status(upstreamRes.status).json({
+              error: 'Fish Audio quota or rate limit reached.',
+            });
+            return;
+          }
+          if (upstreamRes.status === 404) {
+            res.status(404).json({
+              error: 'Fish Audio voice model ID was not found.',
+            });
+            return;
+          }
+          res.status(502).json({
+            error: `Fish Audio synthesis failed (${upstreamRes.status}).`,
+          });
+          return;
+        }
+
+        const arrayBuf = await upstreamRes.arrayBuffer();
+        if (arrayBuf.byteLength < 64 || arrayBuf.byteLength > MAX_TTS_AUDIO_BYTES) {
+          res.status(502).json({ error: 'Fish Audio returned an invalid audio payload.' });
+          return;
+        }
+
+        const audioBuffer = Buffer.from(arrayBuf);
+        const contentType = upstreamRes.headers.get('content-type') || '';
+        const safeContentType = contentType.includes('mpeg') ? 'audio/mpeg' : 'audio/wav';
+
+        res.setHeader('Content-Type', safeContentType);
+        res.setHeader('Content-Length', String(audioBuffer.length));
+        res.setHeader('X-TTS-Engine', 'fish');
+        res.setHeader('X-TTS-Model', fishModel);
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(audioBuffer);
+        return;
+      }
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'Gemini API key is not configured for voice synthesis.',
+        });
         return;
       }
 

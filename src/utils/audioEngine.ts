@@ -560,6 +560,24 @@ class JarvisAudioEngine {
     text: string,
     voiceName: string
   ): Promise<{ blob: Blob; url: string }> {
+    return this.requestServerSpeech({ text, engine: 'studio', voiceName });
+  }
+
+  async synthesizeFishAudio(
+    text: string,
+    options: { referenceId?: string; model?: string }
+  ): Promise<{ blob: Blob; url: string }> {
+    return this.requestServerSpeech({
+      text,
+      engine: 'fish',
+      fishVoiceId: options.referenceId?.trim() || undefined,
+      fishModel: options.model || 's3-pro',
+    });
+  }
+
+  private async requestServerSpeech(
+    payload: Record<string, unknown>
+  ): Promise<{ blob: Blob; url: string }> {
     if (this.activeAbortController) {
       this.activeAbortController.abort();
     }
@@ -571,7 +589,7 @@ class JarvisAudioEngine {
       const response = await fetch('/api/jarvis/speak', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, voiceName }),
+        body: JSON.stringify(payload),
         signal: controller.signal,
       });
 

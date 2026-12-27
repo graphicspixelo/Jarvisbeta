@@ -265,6 +265,7 @@ export default function App() {
   const [analysis, setAnalysis] = useState<ConclusionAnalysis | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [activeConclusionIndex, setActiveConclusionIndex] = useState<number | null>(1);
+  const [fishConfigured, setFishConfigured] = useState<boolean>(false);
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
   const handPoseRef = useRef<HandPoseState>(createInitialHandPose());
   const matrixModeRef = useRef<boolean>(false);
@@ -273,6 +274,27 @@ export default function App() {
   useEffect(() => {
     matrixModeRef.current = matrixMode;
   }, [matrixMode]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/jarvis/voice-status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { fishConfigured?: boolean; defaultFishVoiceId?: string } | null) => {
+        if (!active || !data) return;
+        setFishConfigured(Boolean(data.fishConfigured));
+        if (data.defaultFishVoiceId) {
+          setSettings((prev) =>
+            prev.fishVoiceId ? prev : { ...prev, fishVoiceId: data.defaultFishVoiceId || '' }
+          );
+        }
+      })
+      .catch(() => {
+        // leave false on transient error
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // J.A.R.V.I.S. Facilities State
   const [timers, setTimers] = useState<JarvisTimer[]>(loadSavedTimers);
@@ -939,7 +961,7 @@ export default function App() {
       text: string,
       messageId: string | null,
       options?: { allowFollowUp?: boolean; cachedBlob?: Blob }
-    ): Promise<'studio' | 'browser' | null> => {
+    ): Promise<'studio' | 'fish' | 'browser' | null> => {
       const cur = settingsRef.current;
       if (cur.muteOutput) {
         resumeListeningAfterOutput(Boolean(options?.allowFollowUp));
@@ -956,10 +978,59 @@ export default function App() {
       setCaption(text);
       setNoticeText(null);
 
-      let usedEngine: 'studio' | 'browser' = cur.voiceEngine;
+      let usedEngine: 'studio' | 'fish' | 'browser' = cur.voiceEngine;
 
       try {
-        if (cur.voiceEngine === 'studio') {
+        if (cur.voiceEngine === 'fish') {
+          let blob = options?.cachedBlob;
+          if (!blob) {
+            try {
+              const synthResult = await audioEngine.synthesizeFishAudio(text, {
+                referenceId: cur.fishVoiceId,
+                model: cur.fishModel,
+              });
+              blob = synthResult.blob;
+              if (messageId) {
+                blobCacheRef.current.set(messageId, blob);
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === messageId
+                      ? { ...m, voiceUsed: 'fish', audioUrl: synthResult.url }
+                      : m
+                  )
+                );
+              }
+            } catch (fishErr) {
+              const isAbort = fishErr instanceof DOMException && fishErr.name === 'AbortError';
+              if (isAbort || !isSpeakingRef.current) throw fishErr;
+              // Fall back smoothly to OG Studio WAV so J.A.R.V.I.S. always speaks
+              usedEngine = 'studio';
+              const reason =
+                fishErr instanceof Error && fishErr.message
+                  ? fishErr.message
+                  : 'Fish Audio unavailable';
+              setNoticeText(`${reason} — using OG Studio voice.`);
+              const fallbackRes = await audioEngine.synthesizeStudioAudio(text, cur.studioVoice);
+              blob = fallbackRes.blob;
+              if (messageId) {
+                blobCacheRef.current.set(messageId, blob);
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === messageId
+                      ? { ...m, voiceUsed: 'studio', audioUrl: fallbackRes.url }
+                      : m
+                  )
+                );
+              }
+            }
+          }
+          if (!isSpeakingRef.current) return usedEngine;
+          await audioEngine.playAudioBufferFromBlob(blob, {
+            rate: cur.speechRate,
+            vocalResonance: cur.vocalResonance,
+            dsp: cur.voiceDsp,
+          });
+        } else if (cur.voiceEngine === 'studio') {
           let blob = options?.cachedBlob;
           if (!blob) {
             const synthResult = await audioEngine.synthesizeStudioAudio(text, cur.studioVoice);
@@ -2413,7 +2484,12 @@ export default function App() {
                 <span>{liveStatus.label}</span>
               </div>
               <div className="mt-0.5 text-[10px] font-mono text-[#9b8d91]">
-                {settings.voiceEngine === 'studio'
+                {settings.voiceEngine === 'fish'
+                  ? `Fish Audio · ${
+                      settings.fishVoiceLabel ||
+                      (settings.fishVoiceId ? settings.fishVoiceId.slice(0, 8) : settings.fishModel)
+                    }`
+                  : settings.voiceEngine === 'studio'
                   ? `OG ${settings.studioVoice} · ${
                       settings.voiceDsp === 'hud' && settings.vocalResonance
                         ? 'Mark HUD'
@@ -2811,6 +2887,7 @@ export default function App() {
               audioEngine.ensureContext();
               void speakResponse(text, makeId(), { allowFollowUp: false });
             }}
+            fishConfigured={fishConfigured}
             className="flex-1 min-h-[280px] lg:min-h-0"
           />
 
